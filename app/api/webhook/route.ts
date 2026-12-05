@@ -97,7 +97,11 @@ export async function POST(request: NextRequest) {
     }
 
     // A. Parse and process direct DMs inside entry.messaging
-    const messagingList = entry.messaging || [];
+    // If the linked Page inbox owns the thread, events arrive under "standby" instead.
+    const messagingList = [
+      ...(entry.messaging || []).map((m: Record<string, unknown>) => ({ ...m, _channel: '' })),
+      ...(entry.standby || []).map((m: Record<string, unknown>) => ({ ...m, _channel: ' (standby)' })),
+    ];
     for (const msg of messagingList) {
       const senderId = msg.sender?.id;
       const recipientId = msg.recipient?.id;
@@ -105,9 +109,11 @@ export async function POST(request: NextRequest) {
       // A button tap arrives as a postback; an old-style quick reply as a message with a payload.
       const tapPayload: string | undefined = msg.postback?.payload || msg.message?.quick_reply?.payload;
       const messageText = msg.message?.text || msg.postback?.title || '';
+      const kind =
+        (msg.postback ? 'button tap' : msg.message?.quick_reply ? 'quick reply' : 'typed') + msg._channel;
       if (senderId && recipientId && (msg.message || msg.postback)) {
         try {
-          await handleMessageEvent(senderId, recipientId, messageText, tapPayload);
+          await handleMessageEvent(senderId, recipientId, messageText, tapPayload, kind);
         } catch (msgErr) {
           console.error('[Webhook POST] handleMessageEvent failed:', msgErr);
         }

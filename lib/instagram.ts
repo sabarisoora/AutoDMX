@@ -217,13 +217,19 @@ async function checkFollowStatus(
 }
 
 /** Logs one outgoing card in message_log. */
-async function logOut(contactId: string, automationId: string, card: { text: string; buttons: CardButton[] }, status: string) {
+async function logOut(
+  contactId: string,
+  automationId: string,
+  card: { text: string; buttons: CardButton[] },
+  status: string,
+  format?: string
+) {
   const btns = card.buttons.map((b) => `[${b.title}]`).join(' ');
   await supabase.from('message_log').insert({
     contact_id: contactId,
     automation_id: automationId,
     direction: 'out',
-    content: btns ? `${card.text}\n${btns}` : card.text,
+    content: (btns ? `${card.text}\n${btns}` : card.text) + (format ? `\n· sent as ${format}` : ''),
     status,
   });
 }
@@ -255,7 +261,7 @@ async function sendOrQueueReply(
     const result = await sendCard(account.ig_user_id, accessToken, { comment_id: comment.id }, variants);
     if (result.ok) {
       console.log(`[Meta API] Private reply sent (variant ${result.used}) for comment ${comment.id}`);
-      await logOut(contactId, automation.id, card, 'sent');
+      await logOut(contactId, automation.id, card, 'sent', result.format);
     } else {
       console.error(`[Meta API Error] Failed to send private reply:`, result.error);
       await logOut(contactId, automation.id, card, `failed: ${result.error}`);
@@ -433,7 +439,8 @@ export async function handleMessageEvent(
   senderId: string,     // The contact's IGSID
   recipientId: string,  // The business profile's Instagram User ID
   text: string,         // Message text content (or the button title for a tap)
-  postbackPayload?: string // Set when the person tapped one of our buttons
+  postbackPayload?: string, // Set when the person tapped one of our buttons
+  eventKind?: string        // 'button tap' | 'quick reply' | 'typed' (for the log)
 ) {
   console.log(`[DM Handler] Received message from ${senderId}, looking up contact...`);
   try {
@@ -497,7 +504,7 @@ export async function handleMessageEvent(
         contact_id: contact.id,
         automation_id: primaryAutomation.id,
         direction: 'in',
-        content: text,
+        content: eventKind ? `${text} · ${eventKind}` : text,
         status: 'dm_received',
       });
     }
@@ -506,7 +513,7 @@ export async function handleMessageEvent(
     const sendDmCard = async (card: { text: string; buttons: CardButton[] }, automationId: string) => {
       const result = await sendCard(account.ig_user_id, accessToken, { id: senderId }, cardVariants(card.text, card.buttons));
       if (!result.ok) console.error(`[Meta API Error] Failed to send DM card:`, result.error);
-      await logOut(contact.id, automationId, card, result.ok ? 'sent' : `failed: ${result.error}`);
+      await logOut(contact.id, automationId, card, result.ok ? 'sent' : `failed: ${result.error}`, result.format);
     };
 
     // 4. States still waiting for a "Get it" / "I followed" tap
@@ -523,8 +530,11 @@ export async function handleMessageEvent(
     const payload = postbackPayload || '';
     const isGetIt = payload.startsWith(`${GET_IT}:`) || payload === GET_IT;
     const isLegacyFollowed = payload === 'I_FOLLOWED' || text.trim() === 'I_FOLLOWED' || lower.startsWith('i followed');
-    if (!isGetIt && !isLegacyFollowed) {
-      console.log(`[Instagram Webhook DM] Not a button tap, ignoring.`);
+    // Any typed reply also counts: a typed message always opens Instagram's 24h window,
+    // so it works even where a tap isn't accepted as "replying".
+    const isTypedReply = !payload && text.trim().length > 0;
+    if (!isGetIt && !isLegacyFollowed && !isTypedReply) {
+      console.log(`[Instagram Webhook DM] Not a button tap or reply, ignoring.`);
       return;
     }
     // A tap names its automation: answer just that one if it is still pending.

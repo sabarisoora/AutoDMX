@@ -65,7 +65,7 @@ export async function sendCard(
   accessToken: string,
   recipient: Recipient,
   variants: object[]
-): Promise<{ ok: boolean; used?: number; error?: string }> {
+): Promise<{ ok: boolean; used?: number; format?: string; error?: string }> {
   let lastError = 'no variants';
   for (let i = 0; i < variants.length; i++) {
     const res = await fetch(`${GRAPH_BASE}/${igUserId}/messages`, {
@@ -74,14 +74,17 @@ export async function sendCard(
       body: JSON.stringify({ recipient, message: variants[i], access_token: accessToken }),
     });
     const data = await res.json().catch(() => ({}));
-    if (!data.error) return { ok: true, used: i };
-    lastError = data.error.message || 'Meta API error';
+    if (!data.error) return { ok: true, used: i, format: VARIANT_NAMES[i] };
+    const e = data.error;
+    lastError = `${e.message || 'Meta API error'} [code ${e.code}${e.error_subcode ? '/' + e.error_subcode : ''}, tried ${VARIANT_NAMES[i]}]`;
     console.warn(`[DM Card] Variant ${i} rejected: ${lastError}`);
     // A rate limit or an expired/consumed comment won't be fixed by another format.
     if (res.status === 429 || /rate limit|too many|already (been )?replied|expired|outside of allowed window/i.test(lastError)) break;
   }
   return { ok: false, error: lastError };
 }
+
+const VARIANT_NAMES = ['button card', 'generic card', 'text + chips'];
 
 export const GET_IT = 'GET_IT';
 /** Payload for the "Get it" / "I followed" buttons, tied to one automation. */
