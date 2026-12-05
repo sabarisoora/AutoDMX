@@ -26,8 +26,9 @@ export const CARD_DEFAULTS = {
   linkLabel: 'Open link 🔗',
   followLabel: 'Follow 👉',
   followedLabel: 'I followed ✅',
-  introText: 'Hey 👋 Tap the button below to get it 👇',
-  introTextFollow: (handle: string) => `Hey 👋 Follow ${handle} and tap the button below to get it 👇`,
+  // "Reply YES" matters: inside a message request a tap may not open the chat, a typed reply always does.
+  introText: 'Hey 👋 Tap the button below (or reply YES) to get it 👇',
+  introTextFollow: (handle: string) => `Hey 👋 Follow ${handle}, then tap the button below (or reply YES) to get it 👇`,
   notFollowingText: (handle: string) => `You haven't followed ${handle} yet 😅\nFollow first, then tap the button below 👇`,
 };
 

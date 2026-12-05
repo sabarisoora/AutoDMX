@@ -514,6 +514,7 @@ export async function handleMessageEvent(
       const result = await sendCard(account.ig_user_id, accessToken, { id: senderId }, cardVariants(card.text, card.buttons));
       if (!result.ok) console.error(`[Meta API Error] Failed to send DM card:`, result.error);
       await logOut(contact.id, automationId, card, result.ok ? 'sent' : `failed: ${result.error}`, result.format);
+      return result.ok;
     };
 
     // 4. States still waiting for a "Get it" / "I followed" tap
@@ -554,7 +555,13 @@ export async function handleMessageEvent(
     for (const state of pending) {
       const automation = state.automations!;
       if (automation.requires_follow && following === 'no') continue;
-      await sendDmCard(await buildFinalCard(automation), automation.id);
+      const delivered = await sendDmCard(await buildFinalCard(automation), automation.id);
+      if (!delivered) {
+        // Instagram refused (usually: a tap inside a message request doesn't open the chat).
+        // Keep it pending so a typed reply ("YES") still delivers the link.
+        console.warn(`[Instagram Webhook DM] Link not delivered for automation ${automation.id}; still pending.`);
+        continue;
+      }
       await supabase.from('conversation_state').update({ current_step: 'completed' }).eq('id', state.id);
       console.log(`[Instagram Webhook DM] Delivered link for automation ${automation.id}.`);
     }
