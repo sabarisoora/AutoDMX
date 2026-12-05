@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { createClient } from '@/utils/supabase/server';
+import { serializeCardSettings, type CardSettings } from '@/lib/card-settings';
 
 export type AutomationInput = {
   accountId: string;
@@ -15,6 +16,7 @@ export type AutomationInput = {
   links: string[];
   requiresFollow: boolean;
   followPromptMessage?: string | null;
+  cardSettings?: CardSettings;
   isActive: boolean;
 };
 
@@ -53,6 +55,7 @@ export async function savePostAutomation(input: AutomationInput) {
     links: input.links,
     requires_follow: input.requiresFollow,
     follow_prompt_message: input.followPromptMessage || null,
+    opening_dm: serializeCardSettings(input.cardSettings || {}),
     is_active: input.isActive,
   };
 

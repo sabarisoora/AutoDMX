@@ -2,6 +2,7 @@ import { decrypt } from '@/lib/crypto';
 import { supabase } from '@/lib/supabase';
 import { HOURLY_DM_LIMIT, GRAPH_BASE, saveConnectedAccount } from '@/lib/graph';
 import { cardVariants, sendCard, getItPayload, GET_IT, type CardButton } from '@/lib/dm-cards';
+import { parseCardSettings, CARD_DEFAULTS } from '@/lib/card-settings';
 
 interface InstagramComment {
   id: string;
@@ -25,6 +26,7 @@ interface InstagramAutomation {
   links?: string[] | null;
   requires_follow?: boolean;
   follow_prompt_message?: string | null;
+  opening_dm?: string | null; // JSON CardSettings (button wording)
   is_active?: boolean;
 }
 
@@ -79,11 +81,14 @@ interface DecryptedAccount {
  * (click-tracked) link. Instagram allows 3 buttons; any extra links go into the text.
  */
 async function buildFinalCard(automation: InstagramAutomation): Promise<{ text: string; buttons: CardButton[] }> {
+  const cfg = parseCardSettings(automation.opening_dm);
   const links = await trackedLinks(automation);
   const text = (automation.message || '').trim() || 'Here you go 🎉';
   const buttons: CardButton[] = links.slice(0, 3).map((url, i) => ({
     type: 'web_url',
-    title: links.length === 1 ? 'Open link 🔗' : `Open link ${i + 1} 🔗`,
+    title:
+      cfg.linkLabels?.[i]?.trim() ||
+      (links.length === 1 ? CARD_DEFAULTS.linkLabel : `${CARD_DEFAULTS.linkLabel.replace(' 🔗', '')} ${i + 1} 🔗`),
     url,
   }));
   const extra = links.slice(3);
@@ -92,20 +97,28 @@ async function buildFinalCard(automation: InstagramAutomation): Promise<{ text: 
 
 /** The intro card sent as the comment reply: no link yet, just a "Get it" button. */
 function buildIntroCard(automation: InstagramAutomation, igUsername?: string): { text: string; buttons: CardButton[] } {
+  const cfg = parseCardSettings(automation.opening_dm);
   const handle = igUsername ? `@${igUsername}` : 'us';
-  const text = automation.requires_follow
-    ? (automation.follow_prompt_message || '').trim() || `Hey 👋 Follow ${handle} and tap the button below to get it 👇`
-    : 'Hey 👋 Tap the button below to get it 👇';
-  return { text, buttons: [{ type: 'postback', title: 'Get it 🎁', payload: getItPayload(automation.id) }] };
+  const text =
+    cfg.introText?.trim() ||
+    (automation.requires_follow ? CARD_DEFAULTS.introTextFollow(handle) : CARD_DEFAULTS.introText);
+  return {
+    text,
+    buttons: [{ type: 'postback', title: cfg.getItLabel?.trim() || CARD_DEFAULTS.getItLabel, payload: getItPayload(automation.id) }],
+  };
 }
 
 /** The "not following yet" card: a button to open the profile and one to try again. */
 function buildFollowCard(automation: InstagramAutomation, igUsername?: string): { text: string; buttons: CardButton[] } {
+  const cfg = parseCardSettings(automation.opening_dm);
   const handle = igUsername ? `@${igUsername}` : 'our page';
   const buttons: CardButton[] = [];
-  if (igUsername) buttons.push({ type: 'web_url', title: 'Follow 👉', url: `https://www.instagram.com/${igUsername}` });
-  buttons.push({ type: 'postback', title: 'I followed ✅', payload: getItPayload(automation.id) });
-  return { text: `You haven't followed ${handle} yet 😅\nFollow first, then tap "I followed ✅" 👇`, buttons };
+  if (igUsername) {
+    buttons.push({ type: 'web_url', title: cfg.followLabel?.trim() || CARD_DEFAULTS.followLabel, url: `https://www.instagram.com/${igUsername}` });
+  }
+  buttons.push({ type: 'postback', title: cfg.followedLabel?.trim() || CARD_DEFAULTS.followedLabel, payload: getItPayload(automation.id) });
+  const text = (automation.follow_prompt_message || '').trim() || CARD_DEFAULTS.notFollowingText(handle);
+  return { text, buttons };
 }
 
 /** Click-tracked versions of the automation's links. */
@@ -210,8 +223,7 @@ async function logOut(contactId: string, automationId: string, card: { text: str
     contact_id: contactId,
     automation_id: automationId,
     direction: 'out',
-    content: btns ? `${card.text}
-${btns}` : card.text,
+    content: btns ? `${card.text}\n${btns}` : card.text,
     status,
   });
 }

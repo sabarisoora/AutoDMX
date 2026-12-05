@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { savePostAutomation } from './actions';
+import { parseCardSettings, BUTTON_LABEL_MAX, CARD_DEFAULTS } from '@/lib/card-settings';
 import { X, ChevronDown, AlertCircle } from 'lucide-react';
 
 type Post = {
@@ -25,6 +26,7 @@ type Automation = {
   links?: string[] | null;
   requires_follow: boolean;
   follow_prompt_message?: string | null;
+  opening_dm?: string | null;
   is_active: boolean;
 };
 
@@ -67,6 +69,15 @@ export default function AutomationSlideOver({
   const [followPromptMessage, setFollowPromptMessage] = useState('');
   const [showAdvanced, setShowAdvanced] = useState(false);
 
+  // 5. Button card wording (blank = default)
+  const [introText, setIntroText] = useState('');
+  const [getItLabel, setGetItLabel] = useState('');
+  const [linkLabel1, setLinkLabel1] = useState('');
+  const [linkLabel2, setLinkLabel2] = useState('');
+  const [linkLabel3, setLinkLabel3] = useState('');
+  const [followLabel, setFollowLabel] = useState('');
+  const [followedLabel, setFollowedLabel] = useState('');
+
   // Status and loading states
   const [isActive, setIsActive] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -94,6 +105,14 @@ export default function AutomationSlideOver({
 
       setRequiresFollow(existingAutomation.requires_follow ?? false);
       setFollowPromptMessage(existingAutomation.follow_prompt_message || '');
+      const cfg = parseCardSettings(existingAutomation.opening_dm);
+      setIntroText(cfg.introText || '');
+      setGetItLabel(cfg.getItLabel || '');
+      setLinkLabel1(cfg.linkLabels?.[0] || '');
+      setLinkLabel2(cfg.linkLabels?.[1] || '');
+      setLinkLabel3(cfg.linkLabels?.[2] || '');
+      setFollowLabel(cfg.followLabel || '');
+      setFollowedLabel(cfg.followedLabel || '');
       setIsActive(existingAutomation.is_active);
     } else {
       const firstLine = post.caption ? post.caption.split('\n')[0] : '';
@@ -105,13 +124,20 @@ export default function AutomationSlideOver({
       setPublicReply2('Sent you a DM! Let me know if you got it.');
       setPublicReply3('');
 
-      setMessage('Hey! Thanks for commenting. Here is the link you requested: [link]');
+      setMessage('Here you go 🎉 Tap the button below 👇');
       setLink1('');
       setLink2('');
       setLink3('');
 
       setRequiresFollow(false);
-      setFollowPromptMessage('Please follow our profile first to get the link!');
+      setFollowPromptMessage('');
+      setIntroText('');
+      setGetItLabel('');
+      setLinkLabel1('');
+      setLinkLabel2('');
+      setLinkLabel3('');
+      setFollowLabel('');
+      setFollowedLabel('');
       setIsActive(true);
     }
     setError(null);
@@ -135,9 +161,15 @@ export default function AutomationSlideOver({
       .map((r) => r.trim())
       .filter((r) => r !== '');
 
-    const parsedLinks = [link1, link2, link3]
-      .map((l) => l.trim())
-      .filter((l) => l !== '');
+    // Keep each link paired with its button name, then drop empty links.
+    const linkPairs = [
+      [link1, linkLabel1],
+      [link2, linkLabel2],
+      [link3, linkLabel3],
+    ]
+      .map(([l, n]) => [l.trim(), n.trim()])
+      .filter(([l]) => l !== '');
+    const parsedLinks = linkPairs.map(([l]) => l);
 
     try {
       await savePostAutomation({
@@ -152,6 +184,13 @@ export default function AutomationSlideOver({
         links: parsedLinks,
         requiresFollow,
         followPromptMessage: requiresFollow ? followPromptMessage : null,
+        cardSettings: {
+          introText,
+          getItLabel,
+          linkLabels: linkPairs.map(([, n]) => n),
+          followLabel,
+          followedLabel,
+        },
         isActive,
       });
       onSuccess();
@@ -303,10 +342,25 @@ export default function AutomationSlideOver({
               </div>
             </Section>
 
+            {/* First DM: the "Get it" card */}
+            <Section
+              title="First DM · Get it button"
+              hint="Sent the moment someone comments. It has no link, just this button, so it doesn't look spammy. Leave blank for the default."
+            >
+              <textarea
+                rows={2}
+                placeholder={requiresFollow ? CARD_DEFAULTS.introTextFollow('@yourpage') : CARD_DEFAULTS.introText}
+                value={introText}
+                onChange={(e) => setIntroText(e.target.value)}
+                className="apple-input resize-none"
+              />
+              <LabelInput label="Button" value={getItLabel} onChange={setGetItLabel} placeholder={CARD_DEFAULTS.getItLabel} />
+            </Section>
+
             {/* 3. Message */}
             <Section
-              title="DM message"
-              hint="Sent as a private DM the moment the comment is detected."
+              title="Final DM · after they tap"
+              hint="Sent when they tap the button (and follow, if the follow gate is on). Your links appear as buttons under it."
             >
               <textarea
                 id="messageInput"
@@ -319,30 +373,32 @@ export default function AutomationSlideOver({
               />
             </Section>
 
-            {/* 4. Links (max 3) */}
-            <Section title="Links" hint="Up to 3 links. Tracked separately in analytics.">
-              <div className="space-y-2">
-                <input
-                  type="url"
-                  placeholder="https://… (Link 1)"
-                  value={link1}
-                  onChange={(e) => setLink1(e.target.value)}
-                  className="apple-input"
-                />
-                <input
-                  type="url"
-                  placeholder="https://… (Link 2)"
-                  value={link2}
-                  onChange={(e) => setLink2(e.target.value)}
-                  className="apple-input"
-                />
-                <input
-                  type="url"
-                  placeholder="https://… (Link 3)"
-                  value={link3}
-                  onChange={(e) => setLink3(e.target.value)}
-                  className="apple-input"
-                />
+            {/* 4. Links (max 3), each with its button name */}
+            <Section title="Link buttons" hint="Up to 3 links, each shown as a button. Name each one, e.g. “Get the guide 📘”. Tracked separately in analytics.">
+              <div className="space-y-3">
+                {([
+                  [link1, setLink1, linkLabel1, setLinkLabel1],
+                  [link2, setLink2, linkLabel2, setLinkLabel2],
+                  [link3, setLink3, linkLabel3, setLinkLabel3],
+                ] as const).map(([url, setUrl, lbl, setLbl], i) => (
+                  <div key={i} className="space-y-1.5">
+                    <input
+                      type="url"
+                      placeholder={`https://… (Link ${i + 1}${i ? ', optional' : ''})`}
+                      value={url}
+                      onChange={(e) => setUrl(e.target.value)}
+                      className="apple-input"
+                    />
+                    {url.trim() && (
+                      <LabelInput
+                        label="Button"
+                        value={lbl}
+                        onChange={setLbl}
+                        placeholder={CARD_DEFAULTS.linkLabel}
+                      />
+                    )}
+                  </div>
+                ))}
               </div>
             </Section>
 
@@ -382,24 +438,50 @@ export default function AutomationSlideOver({
                   </label>
 
                   {requiresFollow && (
-                    <Field
-                      label="Follow prompt message"
-                      id="followPrompt"
-                    >
-                      <input
-                        id="followPrompt"
-                        type="text"
-                        required
-                        placeholder="Please follow our profile first!"
-                        value={followPromptMessage}
-                        onChange={(e) => setFollowPromptMessage(e.target.value)}
-                        className="apple-input"
-                      />
-                    </Field>
+                    <div className="space-y-2">
+                      <Field label="If they don't follow yet" id="followPrompt">
+                        <textarea
+                          id="followPrompt"
+                          rows={2}
+                          placeholder={CARD_DEFAULTS.notFollowingText('@yourpage')}
+                          value={followPromptMessage}
+                          onChange={(e) => setFollowPromptMessage(e.target.value)}
+                          className="apple-input resize-none"
+                        />
+                      </Field>
+                      <LabelInput label="Profile button" value={followLabel} onChange={setFollowLabel} placeholder={CARD_DEFAULTS.followLabel} />
+                      <LabelInput label="Check-again button" value={followedLabel} onChange={setFollowedLabel} placeholder={CARD_DEFAULTS.followedLabel} />
+                    </div>
                   )}
                 </div>
               )}
             </div>
+
+            {/* Live preview of the DMs */}
+            <Section title="Preview" hint="Roughly how the DMs look in Instagram.">
+              <div className="space-y-3">
+                <PreviewCard
+                  step="1 · On comment"
+                  text={introText.trim() || (requiresFollow ? CARD_DEFAULTS.introTextFollow('@yourpage') : CARD_DEFAULTS.introText)}
+                  buttons={[getItLabel.trim() || CARD_DEFAULTS.getItLabel]}
+                />
+                {requiresFollow && (
+                  <PreviewCard
+                    step="2 · Not following yet"
+                    text={followPromptMessage.trim() || CARD_DEFAULTS.notFollowingText('@yourpage')}
+                    buttons={[followLabel.trim() || CARD_DEFAULTS.followLabel, followedLabel.trim() || CARD_DEFAULTS.followedLabel]}
+                  />
+                )}
+                <PreviewCard
+                  step={requiresFollow ? '3 · Following' : '2 · After the tap'}
+                  text={message.trim() || 'Here you go 🎉'}
+                  buttons={(() => {
+                    const pairs = [[link1, linkLabel1], [link2, linkLabel2], [link3, linkLabel3]].filter(([l]) => l.trim());
+                    return pairs.map(([, n], i) => n.trim() || (pairs.length === 1 ? CARD_DEFAULTS.linkLabel : `Open link ${i + 1} 🔗`));
+                  })()}
+                />
+              </div>
+            </Section>
 
             {/* Active Toggle */}
             <div className="flex items-center justify-between rounded-2xl border border-neutral-200/80 bg-neutral-50/50 p-4 dark:border-neutral-800 dark:bg-neutral-900/40">
@@ -490,6 +572,58 @@ function Field({
         {label}
       </label>
       {children}
+    </div>
+  );
+}
+
+/** A short input for a button name, with Instagram's 20-character limit. */
+function LabelInput({
+  label,
+  value,
+  onChange,
+  placeholder,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  placeholder: string;
+}) {
+  return (
+    <div className="flex items-center gap-2">
+      <span className="w-28 shrink-0 text-[11px] font-mono tracking-wider text-neutral-500 uppercase dark:text-neutral-400">
+        {label}
+      </span>
+      <input
+        type="text"
+        maxLength={BUTTON_LABEL_MAX}
+        placeholder={placeholder}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="apple-input flex-1"
+      />
+      <span className="w-10 shrink-0 text-right text-[10px] tabular-nums text-neutral-400">
+        {value.length}/{BUTTON_LABEL_MAX}
+      </span>
+    </div>
+  );
+}
+
+/** One DM bubble with its buttons, for the preview. */
+function PreviewCard({ step, text, buttons }: { step: string; text: string; buttons: string[] }) {
+  return (
+    <div>
+      <p className="mb-1 text-[10px] font-mono tracking-wider text-neutral-400 uppercase">{step}</p>
+      <div className="max-w-[85%] overflow-hidden rounded-2xl border border-neutral-200 bg-white text-sm dark:border-neutral-800 dark:bg-neutral-900">
+        <p className="whitespace-pre-line px-3.5 py-2.5 text-neutral-900 dark:text-neutral-100">{text}</p>
+        {buttons.map((b, i) => (
+          <div
+            key={i}
+            className="border-t border-neutral-200 px-3.5 py-2 text-center font-medium text-blue-600 dark:border-neutral-800 dark:text-blue-400"
+          >
+            {b}
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
