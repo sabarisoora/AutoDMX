@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
 import { decrypt } from '@/lib/crypto';
 import { HOURLY_DM_LIMIT, GRAPH_BASE } from '@/lib/graph';
+import { sendCard } from '@/lib/dm-cards';
 
 interface QueueItem {
   id: string;
@@ -127,6 +128,8 @@ async function handleCron(request: NextRequest) {
         comment_id: string;
         message: string;
         comment_created_time?: number;
+        variants?: object[];
+        automation_id?: string;
       };
       const commentId = payload.comment_id;
       const message = payload.message;
@@ -153,22 +156,27 @@ async function handleCron(request: NextRequest) {
 
       // 3. Post private reply to Instagram Graph API
       console.log(`[Cron Drain] Dispatching DM reply to comment ${commentId} for contact ${item.contact_id}`);
-      const dmRes = await fetchWithBackoff(
-        `${GRAPH_BASE}/${account.ig_user_id}/messages`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            recipient: { comment_id: commentId },
-            message: { text: message },
-            access_token: accessToken,
-          }),
+      if (payload.variants?.length) {
+        // Button card: try each format until Meta accepts one.
+        const result = await sendCard(account.ig_user_id, accessToken, { comment_id: commentId }, payload.variants);
+        if (!result.ok) throw new Error(`Meta API Error: ${result.error}`);
+      } else {
+        const dmRes = await fetchWithBackoff(
+          `${GRAPH_BASE}/${account.ig_user_id}/messages`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              recipient: { comment_id: commentId },
+              message: { text: message },
+              access_token: accessToken,
+            }),
+          }
+        );
+        const dmData = await dmRes.json();
+        if (dmData.error) {
+          throw new Error(`Meta API Error: ${dmData.error.message}`);
         }
-      );
-
-      const dmData = await dmRes.json();
-      if (dmData.error) {
-        throw new Error(`Meta API Error: ${dmData.error.message}`);
       }
 
       // 4. Update queue row as sent
@@ -180,6 +188,7 @@ async function handleCron(request: NextRequest) {
       // 5. Write log to message_log
       await supabase.from('message_log').insert({
         contact_id: item.contact_id,
+        automation_id: payload.automation_id,
         direction: 'out',
         content: message,
         status: 'sent',

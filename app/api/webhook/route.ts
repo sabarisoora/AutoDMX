@@ -101,10 +101,13 @@ export async function POST(request: NextRequest) {
     for (const msg of messagingList) {
       const senderId = msg.sender?.id;
       const recipientId = msg.recipient?.id;
-      const messageText = msg.message?.text || '';
-      if (senderId && recipientId && msg.message) {
+      if (msg.message?.is_echo) continue; // our own outgoing DMs
+      // A button tap arrives as a postback; an old-style quick reply as a message with a payload.
+      const tapPayload: string | undefined = msg.postback?.payload || msg.message?.quick_reply?.payload;
+      const messageText = msg.message?.text || msg.postback?.title || '';
+      if (senderId && recipientId && (msg.message || msg.postback)) {
         try {
-          await handleMessageEvent(senderId, recipientId, messageText);
+          await handleMessageEvent(senderId, recipientId, messageText, tapPayload);
         } catch (msgErr) {
           console.error('[Webhook POST] handleMessageEvent failed:', msgErr);
         }
